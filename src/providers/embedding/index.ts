@@ -13,6 +13,7 @@ export function createEmbeddingProvider(config: AppConfig): EmbeddingProvider {
       apiKey: config.openAiCompatApiKey,
       baseUrl: config.openAiCompatBaseUrl,
       model: config.openAiCompatEmbeddingModel,
+      timeoutMs: config.openAiCompatTimeoutMs,
     });
   }
 

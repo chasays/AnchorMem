@@ -1,33 +1,27 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
 import { AppError } from "../../core/errors.js";
 import type { MemoryService } from "../../types.js";
+import {
+  readMemoryInputSchema,
+  readMemoryOutputSchema,
+} from "../schemas.js";
 import { toolError, toolSuccess } from "../toolResult.js";
 
 export function registerReadMemoryTool(
   server: McpServer,
   service: MemoryService,
 ): void {
-  server.tool(
+  server.registerTool(
     "read_memory",
     {
-      id: z.string().optional(),
-      query: z.string().optional(),
-      kinds: z
-        .array(z.enum(["episode", "fact", "preference", "procedure"]))
-        .optional(),
-      tags: z.array(z.string()).optional(),
-      limit: z.number().int().min(1).max(50).optional(),
-      includeDeleted: z.boolean().optional(),
-      includeHistory: z.boolean().optional(),
-      timeFrom: z.string().datetime().optional(),
-      timeTo: z.string().datetime().optional(),
-      allowExternalModel: z.boolean().optional(),
+      description: "Read a memory by id or search memories by query.",
+      inputSchema: readMemoryInputSchema,
+      outputSchema: readMemoryOutputSchema,
     },
     async (args) => {
       try {
-        const result = await service.readMemory(args);
-        return toolSuccess(result);
+        const result = readMemoryOutputSchema.parse(await service.readMemory(args));
+        return toolSuccess(result, `Found ${result.total} memory results.`);
       } catch (error) {
         if (error instanceof AppError) {
           return toolError(error.code, error.message, error.details);

@@ -1,6 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import {
+  spawn,
+  type ChildProcessByStdio,
+} from "node:child_process";
+import type { Readable } from "node:stream";
 import type { AppConfig, RemoteInferenceMode } from "../src/config.js";
 import { createMemoryService } from "../src/core/memoryService.js";
 import { normalizeVector } from "../src/core/ranking.js";
@@ -90,6 +96,10 @@ export function createTestContext(options?: {
   const config: AppConfig = {
     dbPath,
     remoteInferenceMode: options?.remoteInferenceMode ?? "off",
+    openAiCompatTimeoutMs: 15000,
+    httpHost: "127.0.0.1",
+    httpPort: 3000,
+    httpMode: "both",
     keywordCandidateLimit: 20,
     maxReadLimit: 50,
   };
@@ -138,4 +148,103 @@ export function createTestContext(options?: {
       rmSync(tempDir, { recursive: true, force: true });
     },
   };
+}
+
+export async function getFreePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        reject(new Error("Failed to allocate a free port."));
+        return;
+      }
+      const { port } = address;
+      server.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(port);
+      });
+    });
+    server.on("error", reject);
+  });
+}
+
+export interface HttpServerHandle {
+  port: number;
+  process: ChildProcessByStdio<null, Readable, Readable>;
+  dbPath: string;
+  stop(): Promise<void>;
+}
+
+export async function startHttpServer(options?: {
+  httpMode?: AppConfig["httpMode"];
+  remoteInferenceMode?: RemoteInferenceMode;
+  additionalEnv?: Record<string, string>;
+}): Promise<HttpServerHandle> {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "anchormem-http-"));
+  const dbPath = path.join(tempDir, "memory.db");
+  const port = await getFreePort();
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", "src/httpServer.ts"],
+    {
+      cwd: path.resolve(process.cwd()),
+      env: {
+        ...process.env,
+        MEMORY_DB_PATH: dbPath,
+        ANCHORMEM_HTTP_HOST: "127.0.0.1",
+        ANCHORMEM_HTTP_PORT: String(port),
+        ANCHORMEM_HTTP_MODE: options?.httpMode ?? "both",
+        REMOTE_INFERENCE_MODE: options?.remoteInferenceMode ?? "off",
+        ...options?.additionalEnv,
+      } as Record<string, string>,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+
+  let stderrBuffer = "";
+  child.stderr.on("data", (chunk) => {
+    stderrBuffer += chunk.toString();
+  });
+
+  const healthUrl = `http://127.0.0.1:${port}/healthz`;
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`HTTP server exited early: ${stderrBuffer}`);
+    }
+
+    try {
+      const response = await fetch(healthUrl);
+      if (response.ok) {
+        return {
+          port,
+          process: child,
+          dbPath,
+          async stop() {
+            if (child.exitCode !== null) {
+              rmSync(tempDir, { recursive: true, force: true });
+              return;
+            }
+
+            await new Promise<void>((resolve) => {
+              child.once("exit", () => resolve());
+              child.kill("SIGTERM");
+            });
+            rmSync(tempDir, { recursive: true, force: true });
+          },
+        };
+      }
+    } catch {
+      // Keep polling until the server is ready.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  child.kill("SIGTERM");
+  throw new Error(`Timed out waiting for HTTP server readiness. ${stderrBuffer}`);
 }

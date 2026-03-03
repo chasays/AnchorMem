@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "description": "AnchorMem local-first MCP memory server MVP.",
   "type": "module",
-  "main": "dist/server.js",
+  "main": "dist/src/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsx src/server.ts",
-    "start": "node dist/server.js",
+    "dev:http": "tsx src/httpServer.ts",
+    "start": "node dist/src/server.js",
+    "start:http": "node dist/src/httpServer.js",
+    "smoke:provider": "tsx scripts/smoke-openai-compatible.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
@@ -16,7 +19,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.22.0",
+    "@types/express": "^5.0.6",
     "better-sqlite3": "^12.4.1",
+    "express": "^5.2.1",
     "nanoid": "^5.1.6",
     "zod": "^4.1.12"
   },

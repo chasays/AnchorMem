@@ -1,29 +1,26 @@
-import { z } from "zod";
 import type { ExtractedCandidate, ExtractionProvider } from "../../types.js";
+import {
+  OpenAiCompatibleClient,
+  parseExtractionPayload,
+} from "../openaiCompatible/client.js";
 
 interface OpenAiCompatibleExtractionConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
-}
-
-const CandidateSchema = z
-  .array(
-    z.object({
-      kind: z.enum(["fact", "preference"]),
-      content: z.string().min(1),
-      confidence: z.number().min(0).max(1).default(0.5),
-      evidence: z.string().min(1),
-    }),
-  )
-  .max(5);
-
-function stripMarkdownFences(text: string): string {
-  return text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  timeoutMs: number;
 }
 
 export class OpenAiCompatibleExtractionProvider implements ExtractionProvider {
-  constructor(private readonly config: OpenAiCompatibleExtractionConfig) {}
+  private readonly client: OpenAiCompatibleClient;
+
+  constructor(private readonly config: OpenAiCompatibleExtractionConfig) {
+    this.client = new OpenAiCompatibleClient({
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      timeoutMs: config.timeoutMs,
+    });
+  }
 
   isEnabled(): boolean {
     return Boolean(
@@ -36,48 +33,22 @@ export class OpenAiCompatibleExtractionProvider implements ExtractionProvider {
   }
 
   async extractCandidates(text: string): Promise<ExtractedCandidate[]> {
-    const response = await fetch(
-      new URL("/chat/completions", this.config.baseUrl),
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.config.apiKey}`,
-          "Content-Type": "application/json",
+    const payload = await this.client.postJson("chat/completions", {
+      model: this.config.model,
+      temperature: 0,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Extract up to 5 candidate long-term memories from the user text. Return only a JSON array. Each item must include kind (fact|preference), content, confidence (0-1), and evidence.",
         },
-        body: JSON.stringify({
-          model: this.config.model,
-          temperature: 0,
-          messages: [
-            {
-              role: "system",
-              content:
-                "Extract up to 5 candidate long-term memories from the user text. Return only a JSON array. Each item must include kind (fact|preference), content, confidence (0-1), and evidence.",
-            },
-            {
-              role: "user",
-              content: text,
-            },
-          ],
-        }),
-      },
-    );
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+    });
 
-    if (!response.ok) {
-      throw new Error(
-        `Candidate extraction failed with status ${response.status}.`,
-      );
-    }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
-    };
-    const content = payload.choices?.[0]?.message?.content;
-
-    if (!content) {
-      throw new Error("Extraction response did not contain any content.");
-    }
-
-    const parsed = CandidateSchema.parse(JSON.parse(stripMarkdownFences(content)));
-    return parsed;
+    return parseExtractionPayload(payload);
   }
 }

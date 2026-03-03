@@ -5,20 +5,24 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-function parseToolPayload(result: {
+function getStructuredContent(result: {
+  structuredContent?: Record<string, unknown>;
+  toolResult?: unknown;
+  content?: unknown;
+}): Record<string, unknown> {
+  if (!result.structuredContent) {
+    throw new Error("Expected structuredContent in tool result.");
+  }
+
+  return result.structuredContent;
+}
+
+function getTextContent(result: {
   content?: unknown;
   toolResult?: unknown;
-}): Record<string, unknown> {
-  if ("content" in result && result.content) {
-    const content = result.content as Array<{ text: string }>;
-    return JSON.parse(content[0]!.text);
-  }
-
-  if ("toolResult" in result && result.toolResult) {
-    return result.toolResult as Record<string, unknown>;
-  }
-
-  throw new Error("Tool result did not include readable content.");
+  structuredContent?: Record<string, unknown>;
+}): Array<{ type: string; text?: string }> {
+  return (result.content ?? []) as Array<{ type: string; text?: string }>;
 }
 
 const tempDirs: string[] = [];
@@ -53,7 +57,8 @@ describe("MCP stdio server", () => {
     await client.connect(transport);
 
     const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual(
+    const toolMap = new Map(tools.tools.map((tool) => [tool.name, tool]));
+    expect([...toolMap.keys()]).toEqual(
       expect.arrayContaining([
         "write_memory",
         "read_memory",
@@ -61,6 +66,10 @@ describe("MCP stdio server", () => {
         "export_memory",
       ]),
     );
+    expect(toolMap.get("write_memory")?.outputSchema).toBeDefined();
+    expect(toolMap.get("read_memory")?.outputSchema).toBeDefined();
+    expect(toolMap.get("forget_memory")?.outputSchema).toBeDefined();
+    expect(toolMap.get("export_memory")?.outputSchema).toBeDefined();
 
     const writeResult = await client.callTool({
       name: "write_memory",
@@ -69,8 +78,12 @@ describe("MCP stdio server", () => {
         content: "Hello from stdio MCP.",
       },
     });
-    const writePayload = parseToolPayload(writeResult);
+    const writePayload = getStructuredContent(writeResult);
     expect(writePayload.kind).toBe("episode");
+    expect(getTextContent(writeResult)[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("Stored"),
+    });
 
     const readResult = await client.callTool({
       name: "read_memory",
@@ -78,8 +91,12 @@ describe("MCP stdio server", () => {
         query: "stdio",
       },
     });
-    const readPayload = parseToolPayload(readResult);
+    const readPayload = getStructuredContent(readResult);
     expect(readPayload.total).toBe(1);
+    expect(getTextContent(readResult)[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("Found"),
+    });
 
     await client.close();
   });

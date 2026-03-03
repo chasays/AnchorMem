@@ -13,6 +13,7 @@ export function createExtractionProvider(config: AppConfig): ExtractionProvider 
       apiKey: config.openAiCompatApiKey,
       baseUrl: config.openAiCompatBaseUrl,
       model: config.openAiCompatExtractionModel,
+      timeoutMs: config.openAiCompatTimeoutMs,
     });
   }
 
